@@ -18,5 +18,4 @@ type Storage struct {
 	FileSize  int64     `bun:"file_size,notnull"`
 	MimeType  string    `bun:"mime_type,nullzero"`
 	CreatedAt time.Time `bun:"created_at,nullzero,notnull,default:current_timestamp"`
-	ShortCode string    `bun:"short_code,notnull"`
 }

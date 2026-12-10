@@ -2,8 +2,6 @@ package storage
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base32"
 	"fmt"
 	"io"
 	"net/http"
@@ -105,14 +103,13 @@ func (s *Service) Upload(ctx context.Context, fileName string, contentType strin
 	}
 
 	storage := &ent.Storage{
-		ID:        uuid.New(),
-		Provider:  "Railway",
-		Bucket:    s.Val.BucketName,
-		Path:      objectKey,
-		URL:       s.publicURL(objectKey),
-		FileSize:  putInfo.Size,
-		MimeType:  contentType,
-		ShortCode: randomShortCode(8),
+		ID:       uuid.New(),
+		Provider: "Railway",
+		Bucket:   s.Val.BucketName,
+		Path:     objectKey,
+		URL:      s.publicURL(objectKey),
+		FileSize: putInfo.Size,
+		MimeType: contentType,
 	}
 
 	created, err := s.ent.CreateStorage(ctx, storage)
@@ -183,25 +180,4 @@ func sanitizeFileName(name string) string {
 		return "file"
 	}
 	return name
-}
-
-func randomShortCode(length int) string {
-	if length <= 0 {
-		length = 8
-	}
-
-	buf := make([]byte, length)
-	if _, err := rand.Read(buf); err != nil {
-		return uuid.NewString()[:length]
-	}
-
-	code := strings.TrimRight(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(buf), "=")
-	code = strings.ToLower(code)
-	if len(code) > length {
-		return code[:length]
-	}
-	for len(code) < length {
-		code += "x"
-	}
-	return code
 }

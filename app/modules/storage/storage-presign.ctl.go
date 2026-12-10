@@ -20,7 +20,6 @@ type PresignRequest struct {
 
 type PresignResponse struct {
 	ID           string `json:"id"`
-	ShortCode    string `json:"short_code"`
 	PresignedURL string `json:"presigned_url"`
 	ExpiresIn    int64  `json:"expires_in"`
 }
@@ -63,7 +62,6 @@ func (c *Controller) Presign(ctx *gin.Context) {
 
 	base.Success(ctx, PresignResponse{
 		ID:           storage.ID.String(),
-		ShortCode:    storage.ShortCode,
 		PresignedURL: url,
 		ExpiresIn:    expireSeconds,
 	})

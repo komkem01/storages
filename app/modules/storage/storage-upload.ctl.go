@@ -14,7 +14,6 @@ import (
 
 type UploadResponse struct {
 	ID           string `json:"id"`
-	ShortCode    string `json:"short_code"`
 	PresignedURL string `json:"presigned_url"`
 	ExpiresIn    int64  `json:"expires_in"`
 }
@@ -67,7 +66,6 @@ func (c *Controller) Upload(ctx *gin.Context) {
 
 	base.Success(ctx, UploadResponse{
 		ID:           storage.ID.String(),
-		ShortCode:    storage.ShortCode,
 		PresignedURL: presignedURL,
 		ExpiresIn:    expiresIn,
 	})
