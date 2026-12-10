@@ -93,26 +93,28 @@ func createGO() *cobra.Command {
 func migrateCMD() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "migrate",
-		Run: func(cmd *cobra.Command, args []string) {
+		// RunE so failures exit non-zero (fails Railway pre-deploy instead of deploying on a broken schema)
+		RunE: func(cmd *cobra.Command, args []string) error {
 			log := log.Default()
 			migrator := migrate.NewMigrator(getSvc().DB(), migrations.Migrations)
+			if err := migrator.Init(cmd.Context()); err != nil { // idempotent; creates bun migration tables
+				return err
+			}
 			if err := migrator.Lock(cmd.Context()); err != nil {
-				log.Errf("%s", err.Error())
-				return
+				return err
 			}
 			defer migrator.Unlock(cmd.Context()) //nolint:errcheck
 
 			group, err := migrator.Migrate(cmd.Context())
 			if err != nil {
-				log.Errf("%s", err.Error())
-				return
+				return err
 			}
 			if group.IsZero() {
 				log.Debugf("there are no new migrations to run (database is up to date)\n")
-				return
+				return nil
 			}
 			log.Debugf("migrated to %s\n", group)
-			return
+			return nil
 		},
 	}
 	return cmd

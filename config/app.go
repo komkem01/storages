@@ -72,5 +72,6 @@ var App = Config{
 		BucketName:           "storages",
 		UseSSL:               false,
 		PresignExpireSeconds: 900,
+		MaxUploadBytes:       50 << 20, // 50 MB
 	},
 }

@@ -20,7 +20,7 @@ func api(r *gin.RouterGroup, mod *modules.Modules) {
 }
 
 func apiStorage(r *gin.RouterGroup, mod *modules.Modules) {
-	storages := r.Group("/storages")
+	storages := r.Group("/storages", mod.Storage.Ctl.RequireAPIKey)
 	storages.POST("/upload", mod.Storage.Ctl.Upload)
 	storages.GET("/:id/presign", mod.Storage.Ctl.Presign)
 }

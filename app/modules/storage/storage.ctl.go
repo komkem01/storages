@@ -1,8 +1,12 @@
 package storage
 
 import (
-	"storage/app/modules/net/httpx"
+	"crypto/subtle"
 
+	"storage/app/modules/net/httpx"
+	"storage/app/utils/base"
+
+	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -18,4 +22,14 @@ func newController(trace trace.Tracer, svc *Service) *Controller {
 		svc:    svc,
 		cli:    httpx.NewClient(),
 	}
+}
+
+// RequireAPIKey rejects requests without a matching X-API-Key header.
+func (c *Controller) RequireAPIKey(ctx *gin.Context) {
+	if subtle.ConstantTimeCompare([]byte(ctx.GetHeader("X-API-Key")), []byte(c.svc.Val.ApiKey)) != 1 {
+		base.Unauthorized(ctx, "unauthorized", nil)
+		ctx.Abort()
+		return
+	}
+	ctx.Next()
 }

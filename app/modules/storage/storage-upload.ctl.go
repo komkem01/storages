@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -21,8 +22,15 @@ type UploadResponse struct {
 func (c *Controller) Upload(ctx *gin.Context) {
 	_, log := utils.LogSpanFromGin(ctx)
 
+	ctx.Request.Body = http.MaxBytesReader(ctx.Writer, ctx.Request.Body, c.svc.Val.MaxUploadBytes)
+
 	fileHeader, err := ctx.FormFile("file")
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			base.JSON(ctx, http.StatusRequestEntityTooLarge, "file too large", nil, nil)
+			return
+		}
 		base.BadRequest(ctx, "file is required", nil)
 		return
 	}
@@ -34,18 +42,17 @@ func (c *Controller) Upload(ctx *gin.Context) {
 	}
 	defer file.Close()
 
-	contentType := fileHeader.Header.Get("Content-Type")
-	if contentType == "" {
-		contentType = "application/octet-stream"
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(file, head)
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		base.InternalServerError(ctx, "cannot read file", nil)
+		return
 	}
+	contentType := SafeContentType(head[:n])
 
 	storage, err := c.svc.Upload(ctx.Request.Context(), fileHeader.Filename, contentType, fileHeader.Size, file)
 	if err != nil {
 		log.Errf("storage.upload.error: %v", err)
-		if errors.Is(err, http.ErrMissingFile) {
-			base.BadRequest(ctx, "file is required", nil)
-			return
-		}
 		base.InternalServerError(ctx, "upload failed", nil)
 		return
 	}

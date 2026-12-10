@@ -3,6 +3,7 @@ package storage
 import (
 	"database/sql"
 	"errors"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -42,7 +43,7 @@ func (c *Controller) Presign(ctx *gin.Context) {
 	expireSeconds := c.svc.Val.PresignExpireSeconds
 	if raw := ctx.Query("expires_in"); raw != "" {
 		v, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || v <= 0 {
+		if err != nil || v <= 0 || v > int64(MaxPresignTTL/time.Second) {
 			base.BadRequest(ctx, "invalid expires_in", nil)
 			return
 		}
@@ -53,7 +54,7 @@ func (c *Controller) Presign(ctx *gin.Context) {
 	if err != nil {
 		log.Errf("storage.presign.error: %v", err)
 		if errors.Is(err, sql.ErrNoRows) {
-			base.BadRequest(ctx, "storage not found", nil)
+			base.JSON(ctx, http.StatusNotFound, "storage not found", nil, nil)
 			return
 		}
 		base.InternalServerError(ctx, "presign failed", nil)

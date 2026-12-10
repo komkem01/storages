@@ -12,6 +12,7 @@ type Storage struct {
 
 	ID        uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
 	Provider  string    `bun:"provider,notnull"`
+	Bucket    string    `bun:"bucket,notnull"`
 	Path      string    `bun:"path,nullzero"`
 	URL       string    `bun:"url,nullzero"`
 	FileSize  int64     `bun:"file_size,notnull"`

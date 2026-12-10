@@ -6,6 +6,8 @@ import (
 	"encoding/base32"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -26,9 +28,16 @@ type Config struct {
 	SecretAccessKey      string `conf:"required"`
 	BucketName           string `conf:"required"`
 	UseSSL               bool
+	Region               string
+	VirtualHostStyle     bool   // Railway Buckets: true, local MinIO: false
+	ApiKey               string `conf:"required"`
 	PublicBaseUrl        string
 	PresignExpireSeconds int64
+	MaxUploadBytes       int64
 }
+
+// MaxPresignTTL is the MinIO/S3 upper limit for presigned URLs.
+const MaxPresignTTL = 7 * 24 * time.Hour
 
 type Options struct {
 	*config.Config[Config]
@@ -45,26 +54,46 @@ func newService(opt *Options) *Service {
 	if opt.Val.PresignExpireSeconds <= 0 {
 		opt.Val.PresignExpireSeconds = 900
 	}
+	if opt.Val.MaxUploadBytes <= 0 {
+		opt.Val.MaxUploadBytes = 50 << 20
+	}
+
+	// Railway gives ENDPOINT as a full URL (https://...); minio wants host only.
+	if u, err := url.Parse(opt.Val.Endpoint); err == nil && u.Host != "" {
+		opt.Val.Endpoint = u.Host
+		opt.Val.UseSSL = u.Scheme == "https"
+	}
+
+	lookup := minio.BucketLookupPath
+	if opt.Val.VirtualHostStyle {
+		lookup = minio.BucketLookupDNS
+	}
 
 	client, err := minio.New(opt.Val.Endpoint, &minio.Options{
-		Creds:  credentials.NewStaticV4(opt.Val.AccessKeyId, opt.Val.SecretAccessKey, ""),
-		Secure: opt.Val.UseSSL,
+		Creds:        credentials.NewStaticV4(opt.Val.AccessKeyId, opt.Val.SecretAccessKey, ""),
+		Secure:       opt.Val.UseSSL,
+		Region:       opt.Val.Region,
+		BucketLookup: lookup,
 	})
 	if err != nil {
 		panic(err)
 	}
 
-	return &Service{
+	svc := &Service{
 		Options: opt,
 		minio:   client,
 	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := svc.ensureBucket(ctx); err != nil {
+		panic(err)
+	}
+
+	return svc
 }
 
 func (s *Service) Upload(ctx context.Context, fileName string, contentType string, fileSize int64, reader io.Reader) (*ent.Storage, error) {
-	if err := s.ensureBucket(ctx); err != nil {
-		return nil, err
-	}
-
 	safeName := sanitizeFileName(fileName)
 	objectKey := fmt.Sprintf("%s/%s-%s", time.Now().UTC().Format("2006/01/02"), uuid.NewString(), safeName)
 
@@ -78,6 +107,7 @@ func (s *Service) Upload(ctx context.Context, fileName string, contentType strin
 	storage := &ent.Storage{
 		ID:        uuid.New(),
 		Provider:  "Railway",
+		Bucket:    s.Val.BucketName,
 		Path:      objectKey,
 		URL:       s.publicURL(objectKey),
 		FileSize:  putInfo.Size,
@@ -85,7 +115,13 @@ func (s *Service) Upload(ctx context.Context, fileName string, contentType strin
 		ShortCode: randomShortCode(8),
 	}
 
-	return s.ent.CreateStorage(ctx, storage)
+	created, err := s.ent.CreateStorage(ctx, storage)
+	if err != nil {
+		// don't leave an orphan object without a DB record
+		_ = s.minio.RemoveObject(context.WithoutCancel(ctx), s.Val.BucketName, objectKey, minio.RemoveObjectOptions{})
+		return nil, err
+	}
+	return created, nil
 }
 
 func (s *Service) Presign(ctx context.Context, storageID uuid.UUID, ttl time.Duration) (string, *ent.Storage, error) {
@@ -98,7 +134,7 @@ func (s *Service) Presign(ctx context.Context, storageID uuid.UUID, ttl time.Dur
 		return "", nil, err
 	}
 
-	url, err := s.minio.PresignedGetObject(ctx, s.Val.BucketName, storage.Path, ttl, nil)
+	url, err := s.minio.PresignedGetObject(ctx, storage.Bucket, storage.Path, ttl, nil)
 	if err != nil {
 		return "", nil, err
 	}
@@ -128,6 +164,16 @@ func (s *Service) publicURL(objectKey string) string {
 	}
 
 	return fmt.Sprintf("%s://%s/%s/%s", scheme, s.Val.Endpoint, s.Val.BucketName, objectKey)
+}
+
+// SafeContentType sniffs the type from the file head instead of trusting the client,
+// and downgrades types a browser would render/execute to a download.
+func SafeContentType(head []byte) string {
+	ct := http.DetectContentType(head)
+	if strings.HasPrefix(ct, "text/html") || strings.HasPrefix(ct, "text/xml") {
+		return "application/octet-stream"
+	}
+	return ct
 }
 
 func sanitizeFileName(name string) string {
